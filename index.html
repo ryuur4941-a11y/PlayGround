@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#0c1118" />
+  <meta name="description" content="EURO HAUL — 5つのヨーロッパ都市を巡る、本格3Dトラック配送シミュレーター。" />
+  <title>EURO HAUL — European Trucking Simulator</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c1118'/%3E%3Cpath d='M10 40h20V20h14l10 12v8h-6' fill='none' stroke='%23ff7a1f' stroke-width='6' stroke-linejoin='round'/%3E%3Ccircle cx='20' cy='44' r='6' fill='%23fff'/%3E%3Ccircle cx='44' cy='44' r='6' fill='%23fff'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./css/style.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="scene" aria-label="EURO HAUL 3D driving world"></canvas>
+    <div id="vignette" aria-hidden="true"></div>
+
+    <!-- ================= LOADING ================= -->
+    <div id="loading">
+      <div class="loading-inner">
+        <div class="brand brand-big">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 46 46"><path d="M4 31h15V13h11l9 10v8h-5" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linejoin="round"/><circle cx="13" cy="33" r="4.4" fill="none" stroke="currentColor" stroke-width="4"/><circle cx="32" cy="33" r="4.4" fill="none" stroke="currentColor" stroke-width="4"/></svg>
+          </span>
+          <span class="brand-text">EURO<em>HAUL</em></span>
+        </div>
+        <div class="loading-bar"><i></i></div>
+        <div class="loading-text">FLEET IS WARMING UP<span class="dots">...</span></div>
+      </div>
+    </div>
+
+    <!-- ================= MAIN MENU ================= -->
+    <section id="menu" class="screen hidden" aria-label="メインメニュー">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 46 46"><path d="M4 31h15V13h11l9 10v8h-5" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linejoin="round"/><circle cx="13" cy="33" r="4.4" fill="none" stroke="currentColor" stroke-width="4"/><circle cx="32" cy="33" r="4.4" fill="none" stroke="currentColor" stroke-width="4"/></svg>
+          </span>
+          <span class="brand-text">EURO<em>HAUL</em></span>
+          <span class="brand-sub">EST. 2026</span>
+        </div>
+        <div class="top-right">
+          <div class="top-stat">
+            <small>所持金</small>
+            <b id="menu-money">€2,500</b>
+          </div>
+          <div class="top-stat">
+            <small>ドライバー</small>
+            <b id="menu-level">Lv.1</b>
+          </div>
+          <div class="top-actions">
+            <button class="icon-btn" id="btn-sound-menu" aria-label="サウンド切替" title="サウンド"></button>
+            <button class="icon-btn" id="btn-settings-menu" aria-label="設定" title="設定"></button>
+            <button class="icon-btn" id="btn-help-menu" aria-label="あそびかた" title="あそびかた"></button>
+          </div>
+        </div>
+      </header>
+
+      <main class="hero">
+        <div class="hero-eyebrow"><span class="eyebrow-line"></span>EUROPEAN TRUCKING SIMULATOR</div>
+        <h1>ROADS<br /><span>ARE CALLING.</span></h1>
+        <div class="hero-jp">ヨーロッパの幹線道路を、あなたの手で。</div>
+        <p class="hero-desc">5つの都市をめぐる環状高速。最大24トンの貨物を積み、時間と安全を守って届けろ。キーボードでもタッチでも運転できる、本格3Dトラック配送シミュレーター。</p>
+
+        <div class="hero-actions">
+          <button class="btn btn-primary" id="btn-career">
+            <span class="btn-ic" id="ic-career"></span>
+            <span class="btn-label"><small>キャリアモード</small><b>キャリアをはじめる</b></span>
+            <span class="btn-arrow">→</span>
+          </button>
+          <button class="btn btn-ghost" id="btn-free">
+            <span class="btn-ic" id="ic-free"></span><b>フリードライブ</b>
+          </button>
+          <button class="btn btn-ghost" id="btn-garage">
+            <span class="btn-ic" id="ic-garage"></span><b>ガレージ</b>
+          </button>
+        </div>
+
+        <div class="hero-career">
+          <div class="hc-cell"><small>配送完了</small><b id="stat-deliveries">0 件</b></div>
+          <div class="hc-cell"><small>総走行距離</small><b id="stat-distance">0 km</b></div>
+          <div class="hc-cell"><small>ドライバーランク</small><b id="stat-title">見習いドライバー</b></div>
+          <div class="hc-cell hc-xp">
+            <div class="hc-xp-head"><small>XP</small><span id="stat-xp">0 / 450</span></div>
+            <div class="xp-bar"><i id="stat-xp-bar"></i></div>
+          </div>
+        </div>
+      </main>
+
+      <section class="featured" aria-label="新着案件">
+        <div class="featured-head">
+          <span class="live-dot"></span>
+          <span class="featured-title">LIVE CONTRACTS</span>
+          <small id="featured-origin">FROM ROTTERDAM</small>
+          <span class="featured-all" id="btn-all-jobs">すべて見る →</span>
+        </div>
+        <div id="featured-jobs" class="featured-list"></div>
+      </section>
+
+      <footer class="menu-foot">
+        <span>© 2026 EURO HAUL STUDIOS</span>
+        <span>3D DRIVING SIMULATION · KEYBOARD + TOUCH READY</span>
+      </footer>
+    </section>
+
+    <!-- ================= HUD ================= -->
+    <div id="hud" class="hidden" aria-label="ドライビングHUD">
+      <div id="job-card" class="glass job-card"></div>
+
+      <div id="compass" class="compass glass" aria-hidden="true">
+        <div class="compass-window"><div id="compass-strip" class="compass-strip"></div></div>
+        <div class="compass-needle"></div>
+        <div id="compass-dest" class="compass-dest"></div>
+      </div>
+
+      <div class="map-panel glass">
+        <div class="map-head">
+          <span id="clock">17:00</span>
+          <span class="map-wx">CLEAR · 18°C</span>
+          <button id="btn-pause-mini" class="map-pause" aria-label="一時停止" title="一時停止 (Esc)"></button>
+        </div>
+        <canvas id="minimap" width="420" height="420"></canvas>
+      </div>
+
+      <div id="speed-cluster">
+        <div id="speed-limit" class="limit-sign" title="制限速度"><span id="limit-num">100</span></div>
+        <canvas id="speedo" width="640" height="640"></canvas>
+      </div>
+
+      <div id="hints" class="hints glass">
+        <div><kbd>W</kbd><kbd>S</kbd><span>アクセル / ブレーキ</span></div>
+        <div><kbd>A</kbd><kbd>D</kbd><span>ステアリング</span></div>
+        <div><kbd>Q</kbd><kbd>E</kbd><span>ウインカー</span></div>
+        <div><kbd>H</kbd><span>ホーン</span></div>
+        <div><kbd>C</kbd><span>カメラ</span></div>
+        <div><kbd>R</kbd><span>復帰</span></div>
+      </div>
+
+      <div id="touch-controls" class="touch-controls" aria-label="タッチ操作">
+        <div class="touch-steer">
+          <button class="tbtn steer" data-act="left" aria-label="左へ">
+            <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button class="tbtn steer" data-act="right" aria-label="右へ">
+            <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <div class="touch-util">
+          <button class="tbtn small" data-act="indL" aria-label="左ウインカー" data-icon="indL"></button>
+          <button class="tbtn small" data-act="indR" aria-label="右ウインカー" data-icon="indR"></button>
+          <button class="tbtn small" data-act="horn" aria-label="ホーン" data-icon="horn"></button>
+          <button class="tbtn small" data-act="camera" aria-label="カメラ" data-icon="camera"></button>
+          <button class="tbtn small" data-act="recover" aria-label="車線に復帰" data-icon="recover"></button>
+          <button class="tbtn small" data-act="high" aria-label="ハイビーム" data-icon="high"></button>
+        </div>
+        <div class="touch-pedals">
+          <button class="tbtn pedal brake" data-act="brake" aria-label="ブレーキ"><span>BRAKE</span></button>
+          <button class="tbtn pedal gas" data-act="gas" aria-label="アクセル"><span>GAS</span></button>
+        </div>
+      </div>
+
+      <div id="toasts" aria-live="polite"></div>
+      <div id="yard-prompt" class="yard-prompt hidden">
+        <div class="yp-icon"></div>
+        <div class="yp-text"><b>配送エリア内</b><span>停車して荷降ろし — <em id="yp-count">1.1</em> 秒</span></div>
+        <div class="yp-bar"><i id="yp-bar-fill"></i></div>
+      </div>
+      <div id="warn-offroad" class="warn-strip hidden"></div>
+      <div id="gear-hint" class="gear-hint hidden"></div>
+    </div>
+
+    <div id="modal-backdrop" class="hidden">
+      <div id="modal" role="dialog" aria-modal="true"></div>
+    </div>
+    <div id="fade"></div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
