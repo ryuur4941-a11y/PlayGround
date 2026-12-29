@@ -9,7 +9,7 @@ import {
 import { createWorld } from './world.js';
 import { createTruck } from './truck.js';
 import { GameAudio } from './audio.js';
-import { generateJobs, settleJob, KM_PER_M } from './jobs.js';
+import { generateJobs, settleJob } from './jobs.js';
 import {
   icon, ticketHTML, jobCardHTML, freeJobCardHTML, jobsModalHTML, garageModalHTML,
   settingsModalHTML, helpModalHTML, pauseModalHTML, completeModalHTML,
@@ -76,6 +76,11 @@ const toastsEl = $('toasts');
 const limitSignEl = $('speed-limit');
 const limitNumEl = $('limit-num');
 const clockEl = $('clock');
+const roadStripEl = $('road-strip');
+const roadRefEl = $('road-ref');
+const roadNameEl = $('road-name');
+const roadCcEl = $('road-cc');
+const roadNextEl = $('road-next');
 let ypTextEl, ypActionEl, ypCountEl, ypBarEl;
 
 // ---------------------------------------------------------------------------
@@ -110,7 +115,7 @@ const state = {
 };
 
 const player = {
-  x: 0, z: 0, yaw: 0, trailerYaw: 0, speed: 0, steer: 0, rpm: 650, gear: 1,
+  x: 0, y: 0, z: 0, yaw: 0, trailerYaw: 0, speed: 0, steer: 0, rpm: 650, gear: 1,
   roadIdx: null, s: 0, lateral: ROAD.LANE_SLOW, spin: 0, odometer: 0,
   indicator: null, blinkOn: false, blinkT: 0, highBeam: false,
   holdTimer: 0, inYard: false, offroad: false, wrongWay: false,
@@ -353,7 +358,7 @@ function initThree() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(46, window.innerWidth / Math.max(1, window.innerHeight), 0.15, 5200);
+  camera = new THREE.PerspectiveCamera(46, window.innerWidth / Math.max(1, window.innerHeight), 0.15, 20000);
 
   world = createWorld(scene, renderer);
   truck = createTruck(profile.paint);
@@ -386,17 +391,30 @@ const YARD_LAT = 37.25;
 
 function syncTruckVisual(visualSteer = -player.steer * 0.48) {
   const fx = Math.sin(player.yaw), fz = Math.cos(player.yaw);
-  truck.root.position.set(player.x, 0, player.z);
-  truck.root.rotation.y = player.yaw;
-  truck.trailer.position.set(player.x + fx * HITCH, 0, player.z + fz * HITCH);
-  truck.trailer.rotation.y = player.trailerYaw;
+  const y = player.y || 0;
+  const yF = world.surfaceY(player.x + fx * 3.6, player.z + fz * 3.6, player.roadIdx);
+  const yB = world.surfaceY(player.x - fx * 3.6, player.z - fz * 3.6, player.roadIdx);
+  const pitch = -Math.atan2(yF - yB, 7.2);
+  truck.root.position.set(player.x, y, player.z);
+  truck.root.rotation.order = 'YXZ';
+  truck.root.rotation.set(pitch, player.yaw, 0);
+  // trailer pivots around the coupling; sample slope under its front and rear
+  const tx = player.x + fx * HITCH, tz = player.z + fz * HITCH;
+  const tfx = Math.sin(player.trailerYaw), tfz = Math.cos(player.trailerYaw);
+  const ty = world.surfaceY(tx, tz, player.roadIdx);
+  const tyF = world.surfaceY(tx + tfx * 5.0, tz + tfz * 5.0, player.roadIdx);
+  const tyB = world.surfaceY(tx - tfx * 8.0, tz - tfz * 8.0, player.roadIdx);
+  const tpitch = -Math.atan2(tyF - tyB, 13.0);
+  truck.trailer.position.set(tx, ty, tz);
+  truck.trailer.rotation.order = 'YXZ';
+  truck.trailer.rotation.set(tpitch, player.trailerYaw, 0);
   truck.setSteer(visualSteer);
   truck.setSpin(player.spin);
 }
 
 function placeTruck(s, lateral = ROAD.LANE_SLOW) {
   const p = world.lanePos(s, lateral);
-  player.x = p.x; player.z = p.z;
+  player.x = p.x; player.z = p.z; player.y = p.y + 0.03;
   player.yaw = p.yaw; player.trailerYaw = p.yaw;
   player.speed = 0; player.steer = 0; player.rpm = 650; player.gear = 1;
   player.indicator = null; player.blinkOn = false; player.blinkT = 0; player.highBeam = false;
@@ -406,6 +424,8 @@ function placeTruck(s, lateral = ROAD.LANE_SLOW) {
   syncTruckVisual(0);
   const r = world.nearestRoad(p.x, p.z, null);
   player.roadIdx = r.idx; player.s = r.s; player.lateral = r.lateral;
+  player.y = (Math.abs(r.lateral) <= 11.4 ? r.py + 0.03 : world.surfaceY(p.x, p.z, r.idx));
+  syncTruckVisual(0);
   camSnap = true;
 }
 
@@ -423,8 +443,8 @@ function placeMenuScene() {
   placeTruck(sT, ROAD.LANE_SLOW);
   const ca = world.lanePos(sT - 12, 2.0);
   const tg = world.lanePos(sT + 14, 12.0);
-  menuCamBase.set(ca.x, 4.4, ca.z);
-  menuCamTarget.set(tg.x, 3.4, tg.z);
+  menuCamBase.set(ca.x, ca.y + 4.4, ca.z);
+  menuCamTarget.set(tg.x, tg.y + 3.4, tg.z);
   truck.setLivery({ cargoEn: 'READY FOR DISPATCH', cargoTag: 'EUROPEAN FREIGHT', destCode: city.code, cargoColor: city.accent });
   truck.setSteer(0);
   world.hideRoute(); world.hideBeacon();
@@ -443,7 +463,6 @@ function updateMenuCamera() {
   );
   camera.lookAt(menuCamTarget);
   if (Math.abs(camera.fov - 43) > 0.01) { camera.fov = 43; camera.updateProjectionMatrix(); }
-  truck.root.position.y = 0;
   truck.setLights({ low: false, high: false, brake: false, reverse: false, blinkL: false, blinkR: false, night: 0 });
 }
 
@@ -479,7 +498,7 @@ async function withFade(mid, hold = 210) {
 function updateGameCamera(dt, forceSnap = false) {
   const fx = Math.sin(player.yaw), fz = Math.cos(player.yaw);
   const rx = fz, rz = -fx;
-  const px = player.x, pz = player.z;
+  const px = player.x, pz = player.z, py = player.y || 0;
   let dx, dy, dz, lx, ly, lz, fov, rate;
   switch (state.camMode) {
     case 1: // wide chase
@@ -495,6 +514,7 @@ function updateGameCamera(dt, forceSnap = false) {
       dx = px - fx * 20.8 + rx * 0.15; dy = 8.45; dz = pz - fz * 20.8 + rz * 0.15;
       lx = px + fx * 5.5; ly = 2.65; lz = pz + fz * 5.5; fov = 47; rate = 5.0;
   }
+  dy += py; ly += py;
   // subtle off-road / speed vibration
   const speedFrac = clamp(Math.abs(player.speed) / 32, 0, 1);
   let shake = state.shake;
@@ -539,7 +559,7 @@ function setJobTarget(city) {
   state.targetCity = city;
   state.routePoints = world.buildRoutePoints(player.s, city);
   world.setRoute(state.routePoints);
-  world.showBeacon(city.depot.x, city.depot.z);
+  world.showBeacon(city.depot.x, city.depot.z, city.P.y + 0.06);
   minimapCtxTime = 0;
 }
 
@@ -778,18 +798,28 @@ function updateGameSim(dt) {
   for (const c of world.cities) {
     if (Math.abs(wrapDelta(road.s - c.s, world.length)) < 11.5) { openingCity = c; break; }
   }
+  let restOpen = null;
+  if (!openingCity) {
+    for (const r of world.restAreas) if (Math.abs(wrapDelta(road.s - r.s, world.length)) < 22) { restOpen = r; break; }
+  }
   let hit = false;
   if (lat < MIN_LAT) {
     const push = MIN_LAT - lat; nx += road.rx * push; nz += road.rz * push; hit = true;
-  } else if (!openingCity && lat > MAX_LAT) {
+  } else if (!openingCity && !restOpen && lat > MAX_LAT) {
     const push = MAX_LAT - lat; nx += road.rx * push; nz += road.rz * push; hit = true;
+  } else if (restOpen && lat > 61.0) {
+    const push = 61.0 - lat; nx += road.rx * push; nz += road.rz * push; hit = true;
   } else if (openingCity && lat > YARD_LAT) {
     const push = YARD_LAT - lat; nx += road.rx * push; nz += road.rz * push; hit = true;
   }
   road = world.nearestRoad(nx, nz, road.idx);
   const yardInfo = world.isInYard(nx, nz);
   const onYard = !!yardInfo.inYard;
-  const offroad = road.lateral > 10.45 && !onYard;
+  let restArea = null;
+  if (restOpen) for (const r of world.restAreas) if (Math.abs(wrapDelta(road.s - r.s, world.length)) < 22) { restArea = r; break; }
+  const onRestPad = !!restArea && !openingCity && road.lateral > 9.4 && road.lateral < 61.5;
+  const onPlaza = onYard || (!!openingCity && road.lateral > 10.2 && road.lateral <= YARD_LAT);
+  const offroad = road.lateral > 10.45 && !onYard && !onRestPad && !(openingCity && road.lateral <= YARD_LAT);
   const fdot = fx * road.tx + fz * road.tz;
   const wrongWay = !onYard && fdot < -0.35 && Math.abs(nv) > 1.5;
 
@@ -816,7 +846,25 @@ function updateGameSim(dt) {
   player.x = nx; player.z = nz;
   player.roadIdx = road.idx; player.s = road.s; player.lateral = road.lateral;
   player.offroad = offroad; player.inYard = onYard; player.wrongWay = wrongWay;
-  player.roadYaw = road.yaw;
+  player.roadYaw = road.yaw; player.onRest = onRestPad;
+
+  // elevation: follow the road, city apron, rest plaza or natural terrain
+  const zc = world.zoneAt(nx, nz);
+  let targetY;
+  if (onRestPad) targetY = restArea.y + 0.045;
+  else if (onPlaza) targetY = (zc.city ? zc.city.P.y : road.py) + 0.045;
+  else if (!openingCity && road.dist < 11.3) targetY = road.py + 0.03;
+  else targetY = world.groundY(nx, nz) + 0.035;
+  player.y += (targetY - player.y) * Math.min(1, dt * 16);
+
+  // gravity along the road grade
+  if (!offroad && !onPlaza && !onRestPad && !openingCity) {
+    const gradeA = world.lanePos(player.s + 7, 0).y, gradeB = world.lanePos(player.s - 7, 0).y;
+    const grade = (gradeA - gradeB) / 14;
+    if (Math.abs(player.speed) > 0.6 || inp.up || inp.down) {
+      player.speed = clamp(player.speed - grade * 9.81 * 0.5 * dt, -7.6, 32.2);
+    }
+  }
 
   // trailer articulation
   const delta = wrapAngle(player.yaw - player.trailerYaw);
@@ -832,7 +880,7 @@ function updateGameSim(dt) {
 
   const travelled = Math.abs(player.speed) * dt;
   player.odometer += travelled;
-  profile.distanceKm += travelled * KM_PER_M;
+  profile.distanceKm += travelled * world.kmPerM;
 
   // traffic + collisions
   world.updateTraffic(dt, { s: player.s, lateral: player.lateral });
@@ -1004,11 +1052,14 @@ function fmtShortDuration(hours) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-function fmtRouteDist(m) {
-  const km = Math.max(0, m) * KM_PER_M;
+function fmtKm(km) {
+  km = Math.max(0, km);
   if (km >= 10) return Math.round(km) + ' km';
   if (km >= 1) return km.toFixed(1) + ' km';
   return Math.max(10, Math.round((km * 1000) / 10) * 10) + ' m';
+}
+function realKmForMeters(m) {
+  return world.realKmBetween(player.s, player.s + m);
 }
 
 function showToast(text, type = 'info') {
@@ -1057,14 +1108,14 @@ function updateJobCardDynamic() {
     if (progEl) progEl.style.width = Math.round(clamp(1 - remainM / 78, 0, 1) * 100) + '%';
     if (infoEl) infoEl.textContent = remainM < 16
       ? `${job.from.company} の配送エリアへ進入`
-      : `${job.from.company} まで ${fmtRouteDist(remainM)}`;
+      : `${job.from.company} まで ${fmtKm(realKmForMeters(remainM))}`;
   } else {
     const remainM = Math.max(0, wrapS(world.cities[job.toIndex].s - player.s, world.length));
     const total = Math.max(1, job.deliverM || 1);
     if (progEl) progEl.style.width = Math.round(clamp(1 - remainM / total, 0, 1) * 100) + '%';
     if (infoEl) infoEl.textContent = remainM < 16
       ? `${job.to.company} の配送エリアへ進入`
-      : `${job.to.company} まで ${fmtRouteDist(remainM)}`;
+      : `${job.to.company} まで ${fmtKm(realKmForMeters(remainM))}`;
   }
 }
 
@@ -1161,16 +1212,30 @@ function updateHUD(dt) {
   state.textTimer += dt;
 
   const speedKmh = Math.abs(player.speed) * 3.6;
-  let nearCity = false;
-  for (const c of world.cities) {
-    if (Math.abs(wrapDelta(player.s - c.s, world.length)) < 120) { nearCity = true; break; }
-  }
-  const limit = nearCity ? 80 : 100;
+  const limitInfo = world.speedLimitAt(player.s);
+  const limit = limitInfo.limit;
   if (limit !== state.lastLimit || force) {
     state.lastLimit = limit;
     if (limitNumEl) limitNumEl.textContent = String(limit);
   }
   if (limitSignEl) limitSignEl.classList.toggle('over', speedKmh > limit + 3);
+  if (roadStripEl) {
+    const key = limitInfo.idx + '|' + limitInfo.cc;
+    if (key !== state.roadLabel) {
+      state.roadLabel = key;
+      const ref = limitInfo.ref || '';
+      const nm = limitInfo.name || '';
+      if (roadRefEl) roadRefEl.textContent = ref || (limitInfo.motorway ? 'HWY' : 'ROAD');
+      if (roadNameEl) roadNameEl.textContent = nm ? nm : (ref ? limitInfo.countryName : 'Landstraße');
+      if (roadCcEl) roadCcEl.textContent = limitInfo.cc || '';
+      roadStripEl.style.setProperty('--cc', world.signBg(limitInfo.cc));
+    }
+    if (roadNextEl) {
+      const next = world.nextCityDistances(player.s, 1)[0];
+      const label = next ? `${next.city.code} ${Math.max(1, Math.round(next.km))} km` : '';
+      if (roadNextEl.textContent !== label) roadNextEl.textContent = label;
+    }
+  }
 
   if (force || state.speedTimer >= 0.033) {
     state.speedTimer = 0;
@@ -1232,7 +1297,7 @@ function frame(now) {
   if (state.screen === 'menu') {
     updateMenuCamera();
     world.updateTraffic(dt, null);
-    const focus = { x: truck.root.position.x, z: truck.root.position.z };
+    const focus = { x: truck.root.position.x, y: truck.root.position.y, z: truck.root.position.z };
     const env = world.updateEnvironment(state.hours, camera, focus, dt, state.time);
     truck.setLights({
       low: env.night > 0.35, high: false, brake: false, reverse: false,
@@ -1250,7 +1315,7 @@ function frame(now) {
       updateGameSim(dt);
     }
     updateGameCamera(dt);
-    const focus = { x: player.x, z: player.z };
+    const focus = { x: player.x, y: player.y, z: player.z };
     const env = world.updateEnvironment(state.hours, camera, focus, dt, state.time);
     applyTruckLights(env.night);
     world.updateAnimated(dt, state.time);
@@ -1286,6 +1351,15 @@ function boot() {
     get renderer() { return renderer; },
     startFreeDrive, goMenu, openJobsModal, openPauseModal,
     startJob: (job) => startJobFromUI(job),
+    // deterministic stepping for automated tests / slow software renderers
+    stepSim: (seconds = 1, dt = 1 / 30) => {
+      const steps = Math.min(7200, Math.max(1, Math.ceil(seconds / dt)));
+      for (let i = 0; i < steps; i++) {
+        state.time += dt;
+        if (state.screen === 'game' && !state.modal && !state.transitioning) updateGameSim(dt);
+        if (state.screen === 'game') updateHUD(dt);
+      }
+    },
   };
 
   lastFrame = performance.now();

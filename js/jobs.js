@@ -1,8 +1,8 @@
 // Job market generation, reward settlement and formatting helpers.
 import { CARGO, clamp, wrapS, mulberry32 } from './config.js';
 
-// The ring road is a compressed representation of Europe: 1 world metre ≈ 160 m.
-export const KM_PER_M = 0.16;
+// Distances are real road kilometres between the cities (from the baked OSRM routes).
+// The world is a compressed representation of Europe (1 world metre ≈ 139 real m).
 
 export function generateJobs(cityIndex, world, deliveries = 0, seed = 0) {
   const origin = world.cities[cityIndex];
@@ -14,12 +14,14 @@ export function generateJobs(cityIndex, world, deliveries = 0, seed = 0) {
     const cargo = CARGO[Math.floor(rng() * CARGO.length)];
     const weight = Math.round((cargo.min + rng() * (cargo.max - cargo.min)) * 10) / 10;
     const routeM = wrapS(dest.s - origin.s, world.length) + 92;
-    const distKm = Math.max(80, Math.round((routeM * KM_PER_M) / 10) * 10);
-    const deadlineHours = Math.max(6, Math.ceil(routeM * 0.0042 + 4.5 + rng() * 2.5 - (cargo.factor - 1) * 3));
-    const base = Math.max(480, Math.round((360 + distKm * 1.45 * cargo.factor * (0.72 + weight / 40)) / 10) * 10);
+    const rawForward = wrapS(dest.s - origin.s, world.length);
+    const realKm = world.realKmBetween(origin.s, dest.s);
+    const distKm = Math.max(80, Math.round((realKm * (routeM / Math.max(1, rawForward))) / 10) * 10);
+    const deadlineHours = Math.max(6, Math.ceil(distKm / 46 + 3.5 + rng() * 2.0 - (cargo.factor - 1) * 3));
+    const base = Math.max(480, Math.round((360 + distKm * 0.72 * cargo.factor * (0.72 + weight / 40)) / 10) * 10);
     const timeBonus = Math.round((base * 0.25) / 10) * 10;
     const safetyBonus = Math.round((base * 0.08) / 10) * 10;
-    const xp = Math.round(80 + distKm * 0.14 + weight * 4);
+    const xp = Math.round(60 + distKm * 0.07 + weight * 4);
     jobs.push({
       id: `job-${cityIndex}-${toIndex}-${deliveries}-${k}`,
       fromIndex: cityIndex, toIndex,
