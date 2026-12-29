@@ -455,8 +455,14 @@ export function createTruck(initialPaint = '#c21f2b') {
 
   // body
   addBox(trailer, 2.56, 2.74, 13.5, whiteBody, 0, 2.52, -7.36, 0, 0, 0, 0.11);
-  // roof cap
-  addBox(trailer, 2.5, 0.07, 13.4, new THREE.MeshStandardMaterial({ color: 0xd7dce1, metalness: 0.2, roughness: 0.5 }), 0, 3.9, -7.36, 0, 0, 0, 0.03);
+  // roof cap with livery stripe, rails and cross seams so the top reads as a trailer
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xaeb9c4, metalness: 0.34, roughness: 0.52 });
+  addBox(trailer, 2.5, 0.07, 13.4, roofMat, 0, 3.9, -7.36, 0, 0, 0, 0.03);
+  addBox(trailer, 0.36, 0.024, 12.75, paintMat, 0, 3.952, -7.36);
+  for (const sx of [-1, 1]) addBox(trailer, 0.07, 0.032, 13.0, darkMetal, sx * 0.92, 3.954, -7.36);
+  for (const z of [-1.05, -3.45, -5.85, -8.25, -10.65, -13.05]) {
+    addBox(trailer, 2.28, 0.026, 0.07, darkMetal, 0, 3.956, z);
+  }
   // corner posts / trim
   for (const sx of [-1, 1]) {
     addBox(trailer, 0.07, 2.78, 0.16, chrome, sx * 1.27, 2.52, -0.63, 0, 0, 0, 0.02);

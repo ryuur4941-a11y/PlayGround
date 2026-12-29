@@ -130,111 +130,209 @@ export function buildCompassHTML(pxPerDeg = 3) {
   return html;
 }
 
+const MAP_LABELS = [
+  ['DE', 10.4, 51.0], ['AT', 13.8, 47.6], ['CH', 8.1, 46.8], ['IT', 11.15, 45.2],
+  ['CZ', 15.3, 49.8], ['SI', 14.8, 46.1], ['FR', 5.05, 47.9], ['PL', 19.3, 52.1], ['HU', 19.4, 47.2],
+];
+
 export function drawMinimap(canvas, o) {
-  const { world, player, targetCity, routePoints, time = 0 } = o;
+  const { world, player, targetCity, time = 0 } = o;
   const g = canvas.getContext('2d');
-  const W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2;
-  const S = 0.232;
-  const R = W / 2 - 4;
-  const mx = x => cx + x * S, my = z => cy + z * S;
+  const W = canvas.width, H = canvas.height;
   g.clearRect(0, 0, W, H);
+  if (!world) return;
 
-  g.save();
-  g.beginPath(); g.arc(cx, cy, R - 4, 0, TAU); g.clip();
-  const bg = g.createRadialGradient(cx, cy, 10, cx, cy, R);
-  bg.addColorStop(0, '#122235');
-  bg.addColorStop(1, '#081019');
-  g.fillStyle = bg; g.fillRect(0, 0, W, H);
-
-  // subtle range rings + crosshair
-  g.strokeStyle = 'rgba(255,255,255,.055)'; g.lineWidth = 2;
-  for (const rr of [0.36, 0.68, 1.0]) { g.beginPath(); g.arc(cx, cy, R * rr, 0, TAU); g.stroke(); }
-  g.beginPath(); g.moveTo(cx, 10); g.lineTo(cx, H - 10); g.moveTo(10, cy); g.lineTo(W - 10, cy); g.stroke();
-
-  // road ring from centreline samples
-  g.beginPath();
-  for (let i = 0; i <= world.N; i += 6) {
-    const sm = world.samples[i % world.N];
-    if (i === 0) g.moveTo(mx(sm.x), my(sm.z)); else g.lineTo(mx(sm.x), my(sm.z));
+  // Constant-scale projection fitted to the whole real route (whole-Europe overview)
+  let P = world._miniProj;
+  if (!P || P.W !== W) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const sm of world.samples) {
+      if (sm.x < minX) minX = sm.x; if (sm.x > maxX) maxX = sm.x;
+      if (sm.z < minZ) minZ = sm.z; if (sm.z > maxZ) maxZ = sm.z;
+    }
+    const spanX = (maxX - minX) / 2, spanZ = (maxZ - minZ) / 2;
+    P = {
+      W, cxW: (minX + maxX) / 2, czW: (minZ + maxZ) / 2,
+      S: Math.min((W / 2 - 26) / spanX, (H / 2 - 22) / spanZ),
+      routeCC: new Set(world.sections.map(sc => sc.cc)),
+    };
+    world._miniProj = P;
   }
-  g.closePath();
-  g.lineJoin = 'round'; g.lineCap = 'round';
-  g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 17; g.stroke();
-  g.strokeStyle = 'rgba(190,215,240,.22)'; g.lineWidth = 12; g.stroke();
-  g.strokeStyle = 'rgba(255,255,255,.2)'; g.lineWidth = 2.2; g.setLineDash([8, 10]); g.stroke(); g.setLineDash([]);
+  const S = P.S;
+  const mx = x => W / 2 + (x - P.cxW) * S;
+  const my = z => H / 2 + (z - P.czW) * S;
 
-  // traffic dots
-  for (const v of world.traffic) {
-    const p = v.mesh.position;
-    g.fillStyle = v.dir === 1 ? 'rgba(255,255,255,.5)' : 'rgba(140,180,220,.42)';
-    g.beginPath(); g.arc(mx(p.x), my(p.z), 3.2, 0, TAU); g.fill();
+  // ---------- static base layer (sea, countries, road, labels) ----------
+  if (!canvas._baseLayer || canvas._baseLayer.width !== W) {
+    const base = document.createElement('canvas'); base.width = W; base.height = H;
+    const b = base.getContext('2d');
+    const clipPath = () => {
+      b.beginPath();
+      b.moveTo(22, 0); b.lineTo(W - 22, 0); b.quadraticCurveTo(W, 0, W, 22);
+      b.lineTo(W, H - 22); b.quadraticCurveTo(W, H, W - 22, H);
+      b.lineTo(22, H); b.quadraticCurveTo(0, H, 0, H - 22);
+      b.lineTo(0, 22); b.quadraticCurveTo(0, 0, 22, 0); b.closePath();
+    };
+    b.save(); clipPath(); b.clip();
+    const bg = b.createRadialGradient(W * 0.48, H * 0.42, 24, W * 0.5, H * 0.5, W * 0.72);
+    bg.addColorStop(0, '#17314b'); bg.addColorStop(0.6, '#0c1c2d'); bg.addColorStop(1, '#07111b');
+    b.fillStyle = bg; b.fillRect(0, 0, W, H);
+    // subtle graticule
+    b.strokeStyle = 'rgba(140,180,220,.055)'; b.lineWidth = 1;
+    for (let i = 1; i < 6; i++) {
+      b.beginPath(); b.moveTo(0, i * H / 6); b.lineTo(W, i * H / 6); b.stroke();
+      b.beginPath(); b.moveTo(i * W / 6, 0); b.lineTo(i * W / 6, H); b.stroke();
+    }
+    // real country polygons
+    for (const c of world.europeCountries || []) {
+      const onRoute = P.routeCC.has(c.cc);
+      const path = new Path2D();
+      for (const ring of c.rings) {
+        for (let i = 0; i < ring.length; i++) {
+          const px = mx(ring[i][0]), py = my(ring[i][1]);
+          if (i === 0) path.moveTo(px, py); else path.lineTo(px, py);
+        }
+        path.closePath();
+      }
+      b.fillStyle = onRoute ? 'rgba(40,78,114,.78)' : 'rgba(24,45,68,.72)';
+      b.fill(path, 'evenodd');
+      b.strokeStyle = onRoute ? 'rgba(142,188,228,.5)' : 'rgba(108,150,190,.3)';
+      b.lineWidth = 1.15; b.lineJoin = 'round'; b.stroke(path);
+    }
+    // country abbreviations
+    b.font = `700 17px ${FONT_D}`; b.textAlign = 'center'; b.textBaseline = 'middle';
+    b.fillStyle = 'rgba(190,215,240,.28)';
+    const META = world.mapMeta;
+    if (META) {
+      const lon2x = lon => W / 2 + ((lon - META.refLon) * 638.3 - P.cxW) * S;
+      const lat2z = lat => H / 2 + (-(lat - META.refLat) * 956.0 - P.czW) * S;
+      for (const [code, lon, lat] of MAP_LABELS) {
+        const lx = lon2x(lon), ly = lat2z(lat);
+        if (lx > 14 && lx < W - 14 && ly > 14 && ly < H - 14) b.fillText(code, lx, ly);
+      }
+    }
+    // real route centreline
+    const road = new Path2D();
+    const N = world.N || world.samples.length;
+    for (let i = 0; i <= N; i += 2) {
+      const sm = world.samples[i % N];
+      const px = mx(sm.x), py = my(sm.z);
+      if (i === 0) road.moveTo(px, py); else road.lineTo(px, py);
+    }
+    b.lineJoin = 'round'; b.lineCap = 'round';
+    b.strokeStyle = 'rgba(0,0,0,.55)'; b.lineWidth = 9; b.stroke(road);
+    b.strokeStyle = 'rgba(255,142,58,.32)'; b.lineWidth = 6; b.stroke(road);
+    b.strokeStyle = 'rgba(255,234,214,.92)'; b.lineWidth = 1.7; b.setLineDash([6, 6]); b.stroke(road); b.setLineDash([]);
+    // scale bar (100 real km at current projection)
+    const pxPerWorld = S;
+    const barPx = (100000 / 115.6) * pxPerWorld;
+    b.strokeStyle = 'rgba(255,255,255,.6)'; b.lineWidth = 2;
+    b.beginPath(); b.moveTo(18, H - 22); b.lineTo(18 + barPx, H - 22); b.stroke();
+    b.beginPath(); b.moveTo(18, H - 27); b.lineTo(18, H - 17); b.moveTo(18 + barPx, H - 27); b.lineTo(18 + barPx, H - 17); b.stroke();
+    b.font = `600 13px ${FONT_I}`; b.textAlign = 'left'; b.textBaseline = 'bottom';
+    b.fillStyle = 'rgba(255,255,255,.66)'; b.fillText('100 km', 18 + barPx + 8, H - 16);
+    b.restore();
+
+    // north indicator
+    b.fillStyle = 'rgba(7,12,19,.88)';
+    b.beginPath(); b.arc(28, 28, 17, 0, TAU); b.fill();
+    b.strokeStyle = 'rgba(255,255,255,.2)'; b.lineWidth = 1.5; b.stroke();
+    b.fillStyle = '#ff9a45'; b.font = `700 20px ${FONT_D}`; b.textAlign = 'center'; b.textBaseline = 'middle';
+    b.fillText('N', 28, 30);
+    // inner border highlight
+    b.save(); clipPath(); b.strokeStyle = 'rgba(255,255,255,.1)'; b.lineWidth = 2; b.stroke(); b.restore();
+    canvas._baseLayer = base;
+  }
+  g.drawImage(canvas._baseLayer, 0, 0);
+
+  // ---------- dynamic: active route highlight ----------
+  if (targetCity && player) {
+    const L = world.length;
+    const dist = wrapMod(targetCity.s - player.s, L);
+    if (dist > 2) {
+      const path = new Path2D();
+      const steps = Math.max(2, Math.ceil(dist / 40));
+      for (let k = 0; k <= steps; k++) {
+        const p = world.lanePos(player.s + dist * (k / steps), 0);
+        const px = mx(p.x), py = my(p.z);
+        if (k === 0) path.moveTo(px, py); else path.lineTo(px, py);
+      }
+      g.lineJoin = 'round'; g.lineCap = 'round';
+      g.strokeStyle = 'rgba(88,230,255,.24)'; g.lineWidth = 8; g.stroke(path);
+      g.strokeStyle = '#58e6ff'; g.lineWidth = 2.6; g.shadowColor = 'rgba(88,230,255,.85)'; g.shadowBlur = 9; g.stroke(path);
+      g.shadowBlur = 0;
+    }
   }
 
-  // active route
-  if (routePoints && routePoints.length > 1) {
-    g.lineJoin = 'round'; g.lineCap = 'round';
-    g.beginPath();
-    routePoints.forEach((p, i) => { if (i === 0) g.moveTo(mx(p.x), my(p.z)); else g.lineTo(mx(p.x), my(p.z)); });
-    g.strokeStyle = 'rgba(88,230,255,.2)'; g.lineWidth = 16; g.stroke();
-    g.strokeStyle = '#58e6ff'; g.lineWidth = 6; g.shadowColor = 'rgba(88,230,255,.7)'; g.shadowBlur = 12; g.stroke();
-    g.shadowBlur = 0;
-  }
-
-  // cities
+  // ---------- dynamic: cities ----------
+  g.textBaseline = 'middle';
   for (const c of world.cities) {
     const x = mx(c.P.x), y = my(c.P.z);
     const isTarget = targetCity && targetCity.index === c.index;
-    g.beginPath(); g.arc(x, y, 10, 0, TAU);
-    g.fillStyle = isTarget ? '#ffb347' : '#0b1521';
-    g.fill();
-    g.lineWidth = 4; g.strokeStyle = isTarget ? '#fff' : 'rgba(230,240,250,.8)'; g.stroke();
-    g.font = `700 24px ${FONT_I}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = isTarget ? '#ffd08a' : 'rgba(255,255,255,.82)';
-    g.fillText(c.code, x, y + (c.P.z > 0 ? -26 : 28));
+    if (isTarget) {
+      const pulse = (Math.sin(time * 3.2) + 1) / 2;
+      g.strokeStyle = `rgba(255,210,63,${0.25 + 0.5 * (1 - pulse)})`; g.lineWidth = 2.5;
+      g.beginPath(); g.arc(x, y, 9 + pulse * 11, 0, TAU); g.stroke();
+    }
+    g.beginPath(); g.arc(x, y, 6.2, 0, TAU);
+    g.fillStyle = isTarget ? '#ffb347' : '#0b1521'; g.fill();
+    g.lineWidth = 2.6; g.strokeStyle = isTarget ? '#fff' : 'rgba(235,244,252,.88)'; g.stroke();
+    // full-city highlight: show JP name for target, code otherwise
+    let lx = x, ly = y + 27, align = 'center';
+    if (x < 58) { lx = x + 14; ly = y + 3; align = 'left'; }
+    else if (x > W - 58) { lx = x - 14; ly = y + 3; align = 'right'; }
+    else if (y > H - 76) { ly = y - 27; }
+    g.font = `700 23px ${FONT_D}`; g.textAlign = align;
+    g.lineWidth = 4; g.strokeStyle = 'rgba(5,10,17,.82)'; g.lineJoin = 'round';
+    g.strokeText(c.code, lx, ly);
+    g.fillStyle = isTarget ? '#ffd08a' : 'rgba(255,255,255,.9)';
+    g.fillText(c.code, lx, ly);
   }
 
-  // target depot marker with pulse
+  // target depot star
   if (targetCity) {
     const dx = mx(targetCity.depot.x), dy = my(targetCity.depot.z);
     const pulse = (Math.sin(time * 3.2) + 1) / 2;
-    g.strokeStyle = `rgba(255,210,63,${0.25 + 0.5 * (1 - pulse)})`;
-    g.lineWidth = 3;
-    g.beginPath(); g.arc(dx, dy, 15 + pulse * 22, 0, TAU); g.stroke();
+    g.strokeStyle = `rgba(255,210,63,${0.3 + 0.5 * (1 - pulse)})`; g.lineWidth = 2;
+    g.beginPath(); g.arc(dx, dy, 12 + pulse * 14, 0, TAU); g.stroke();
     g.fillStyle = '#ffd23f';
     g.beginPath();
     for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * TAU - Math.PI / 2, r = k % 2 ? 7 : 17;
-      g.lineTo(dx + Math.cos(a) * r, dy + Math.sin(a) * r);
+      const a = (k / 8) * TAU - Math.PI / 2, r = k % 2 ? 4.5 : 10.5;
+      const px = dx + Math.cos(a) * r, py = dy + Math.sin(a) * r;
+      if (k === 0) g.moveTo(px, py); else g.lineTo(px, py);
     }
     g.closePath(); g.fill();
-    g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.85)'; g.stroke();
+    g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.85)'; g.stroke();
   }
 
-  // player rig (trailer trace + arrow)
+  // ---------- dynamic: player rig ----------
   if (player) {
     const px = mx(player.x), py = my(player.z);
-    const tdx = mx(player.x - Math.sin(player.trailerYaw) * 14) - px;
-    const tdy = my(player.z - Math.cos(player.trailerYaw) * 14) - py;
-    g.strokeStyle = 'rgba(255,122,31,.65)'; g.lineWidth = 11; g.lineCap = 'round';
-    g.beginPath(); g.moveTo(px, py); g.lineTo(px + tdx, py + tdy); g.stroke();
     const bearing = Math.atan2(Math.sin(player.yaw), -Math.cos(player.yaw));
+    const scale = 0.78;
+    // trailer trace
+    g.strokeStyle = 'rgba(255,122,31,.55)'; g.lineWidth = 6; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(px, py);
+    g.lineTo(px - Math.sin(bearing) * 10, py + Math.cos(bearing) * 10); g.stroke();
     g.save();
     g.translate(px, py); g.rotate(bearing);
-    g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 12;
+    g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 9;
     g.fillStyle = '#ff8a2c';
-    g.beginPath(); g.moveTo(0, -27); g.lineTo(19, 21); g.lineTo(0, 12); g.lineTo(-19, 21); g.closePath(); g.fill();
+    g.beginPath();
+    g.moveTo(0, -20 * scale); g.lineTo(14 * scale, 16 * scale); g.lineTo(0, 9 * scale); g.lineTo(-14 * scale, 16 * scale);
+    g.closePath(); g.fill();
     g.shadowBlur = 0;
-    g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+    g.lineWidth = 2.6; g.strokeStyle = '#fff'; g.lineJoin = 'round'; g.stroke();
     g.restore();
+    // player halo
+    const pp = (Math.sin(time * 4) + 1) / 2;
+    g.strokeStyle = `rgba(255,138,44,${0.5 - pp * 0.35})`; g.lineWidth = 2;
+    g.beginPath(); g.arc(px, py, 12 + pp * 10, 0, TAU); g.stroke();
   }
-  g.restore();
+}
 
-  // border + north
-  g.lineWidth = 3.5; g.strokeStyle = 'rgba(160,195,230,.24)';
-  g.beginPath(); g.arc(cx, cy, R - 4, 0, TAU); g.stroke();
-  g.fillStyle = 'rgba(7,12,19,.9)';
-  g.beginPath(); g.arc(cx, 22, 19, 0, TAU); g.fill();
-  g.strokeStyle = 'rgba(255,255,255,.16)'; g.lineWidth = 2; g.stroke();
-  g.fillStyle = '#ff9a45'; g.font = `700 24px ${FONT_D}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText('N', cx, 23);
+function wrapMod(d, L) {
+  d = ((d % L) + L) % L;
+  return d;
 }
