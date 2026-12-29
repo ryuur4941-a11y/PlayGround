@@ -511,10 +511,15 @@ function updateGameCamera(dt, forceSnap = false) {
       dx = px + fx * 2.95; dy = 3.08; dz = pz + fz * 2.95;
       lx = px + fx * 26; ly = 2.55; lz = pz + fz * 26; fov = 62; rate = 30; break;
     default: // chase behind trailer
-      dx = px - fx * 20.8 + rx * 0.15; dy = 8.45; dz = pz - fz * 20.8 + rz * 0.15;
-      lx = px + fx * 5.5; ly = 2.65; lz = pz + fz * 5.5; fov = 47; rate = 5.0;
+      dx = px - fx * 23.6 + rx * 0.15; dy = 9.9; dz = pz - fz * 23.6 + rz * 0.15;
+      lx = px + fx * 4.8; ly = 2.95; lz = pz + fz * 4.8; fov = 47; rate = 5.0;
   }
   dy += py; ly += py;
+  // keep the chase camera above rising ground behind the truck
+  if (state.camMode !== 3 && world) {
+    const groundBehind = world.groundY(dx, dz) + 1.15;
+    if (dy < groundBehind) dy = groundBehind;
+  }
   // subtle off-road / speed vibration
   const speedFrac = clamp(Math.abs(player.speed) / 32, 0, 1);
   let shake = state.shake;
